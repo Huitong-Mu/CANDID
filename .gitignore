@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.DS_Store
+._*
+
+# Large data and generated result files
+*.h5ad
+*.npy
+*.npz
+*.pt
+*.pth
+*.csv.gz
+outputs/
+cf_matrices/
+ite_matrices/
+metrics/

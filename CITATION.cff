@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use CANDID, please cite the manuscript and this software repository."
+title: "CANDID: Counterfactual Adversarial Non-linear Disentanglement for Individualized Perturbation-response Discovery"
+type: software
+authors:
+  - name: "CANDID contributors"
+version: "0.1.0"
+date-released: "2026-08-21"
+license: MIT
+abstract: "CANDID estimates cell-specific perturbation responses from unpaired single-cell control and perturbed populations using adversarial representation learning and entropy-regularized optimal transport."

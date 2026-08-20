@@ -1,0 +1,15 @@
+setting,value,source
+number_of_simulated_datasets,15,manuscript
+cells_per_dataset,5000,manuscript
+baseline_genes,1000,manuscript
+response_associated_genes,500,manuscript
+total_genes,1500,manuscript
+latent_cell_states,2-5,manuscript
+gene_regulatory_programs,2,manuscript
+primary_dataset,adata14,local analysis scripts
+robustness_subset,"adata0;adata5;adata8;adata12;adata14",local analysis scripts
+condition_key,Groups,local analysis scripts
+control_label,1,local analysis scripts
+perturbed_label,2,local analysis scripts
+cell_state_key,group,local analysis scripts
+response_state_key,Response_state,local analysis scripts
