@@ -4,7 +4,8 @@ title: "CANDID: Counterfactual Adversarial Non-linear Disentanglement for Indivi
 type: software
 authors:
   - name: "CANDID contributors"
-version: "0.1.0"
-date-released: "2026-08-21"
+version: "1.0.0"
+date-released: "2026-08-25"
 license: MIT
+repository-code: "https://github.com/Huitong-Mu/CANDID"
 abstract: "CANDID estimates cell-specific perturbation responses from unpaired single-cell control and perturbed populations using adversarial representation learning and entropy-regularized optimal transport."

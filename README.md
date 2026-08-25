@@ -4,6 +4,8 @@ CANDID is the code accompanying the manuscript:
 
 **CANDID: Counterfactual Adversarial Non-linear Disentanglement for Individualized Perturbation-response Discovery**
 
+Software version: `1.0.0`.
+
 CANDID estimates cell-specific perturbation responses from unpaired single-cell
 control and perturbed populations. The analysis workflow is:
 
@@ -13,9 +15,6 @@ control and perturbed populations. The analysis workflow is:
    cells in the CF space;
 3. construct an OT-weighted counterfactual control profile for each perturbed
    cell and estimate the individual treatment-effect (ITE) matrix.
-
-Large data files, model checkpoints and generated result matrices are excluded
-from version control.
 
 ## Repository Layout
 
@@ -42,8 +41,8 @@ CANDID/
 
 ## Installation
 
-Create a clean Python environment from the manuscript runtime specification,
-then install the repository in editable mode.
+Create a clean Python environment from the pinned manuscript runtime
+specification, then install the repository in editable mode.
 
 ```bash
 conda env create -f environment.yml
@@ -59,8 +58,41 @@ pip install -e .
 ```
 
 The environment file is based on the `cpa_085_clean` analysis environment used
-for manuscript runs. Model-backend, scvi and scIB dependencies can be
-version-sensitive; use the pinned environment when reproducing saved results.
+for manuscript runs and includes the pinned model, single-cell and benchmark
+dependencies. Model-backend, scVI/scArches, scIB and optimal-transport
+dependencies can be version-sensitive; use the pinned environment when
+re-running manuscript workflows.
+
+Key pinned package versions include:
+
+| Component | Version |
+| --- | --- |
+| Python | 3.9.18 |
+| PyTorch (`torch`) | 2.0.0 |
+| scanpy | 1.9.8 |
+| scIB | 1.1.7 |
+| POT | 0.9.4 |
+| cpa-tools | 0.8.5 |
+| scvi-tools | 0.20.3 |
+| anndata | 0.9.2 |
+| numpy | 1.23.5 |
+| pandas | 1.5.3 |
+| scipy | 1.12.0 |
+| scikit-learn | 1.3.2 |
+
+## Reproducibility Notes
+
+CANDID sets Python, NumPy and PyTorch random seeds in the analysis entrypoints
+and requests deterministic cuDNN behavior when CUDA is available. Exact numeric
+results can still vary slightly across CPU/GPU hardware, CUDA/cuDNN versions and
+low-level linear-algebra backends. The pinned environment is provided to support
+reproduction of the software implementation and manuscript analysis workflows;
+it is not intended as a claim of pixel-identical regeneration of every
+manuscript figure on all systems.
+
+Large input data, model checkpoints, intermediate matrices and generated result
+files are intentionally excluded from version control. See `data/README.md` for
+the expected local data layout.
 
 ## Quick Start
 
@@ -187,6 +219,12 @@ dataset-specific scripts above.
 Manuscript figure notebooks are not included in this repository because they
 depend on local result aggregation and plotting assets. The reproducible code
 entrypoints above generate the CF, ITE and evaluation outputs used for analysis.
+
+## Release and Archival
+
+For citation, use the fixed software release and repository metadata in
+`CITATION.cff`. The manuscript release should be archived as GitHub release
+`v1.0.0` and deposited in Zenodo to obtain a permanent DOI.
 
 ## Data Summary
 

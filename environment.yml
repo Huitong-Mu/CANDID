@@ -19,6 +19,9 @@ dependencies:
       - torch==2.0.0
       - cpa-tools==0.8.5
       - scvi-tools==0.20.3
+      - POT==0.9.4
+      - scib==1.1.7
+      - harmonypy==0.0.10
       - matplotlib==3.7.5
       - seaborn==0.13.2
       - tqdm==4.66.1
