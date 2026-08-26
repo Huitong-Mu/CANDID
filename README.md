@@ -14,7 +14,7 @@ control and perturbed populations. The analysis workflow is:
 2. compute entropy-regularized optimal transport between perturbed and control
    cells in the CF space;
 3. construct an OT-weighted counterfactual control profile for each perturbed
-   cell and estimate the individual treatment-effect (ITE) matrix.
+   cell and estimate the model-based cell-specific perturbation-effect matrix.
 
 ## Repository Layout
 
@@ -27,9 +27,15 @@ CANDID/
 │   └── utils.py          # downstream analysis utilities
 ├── data/
 │   ├── README.md
+│   ├── download_test_data.py
+│   ├── test/
+│   │   ├── README.md
+│   │   └── adata14.h5ad
 │   └── simulation/
 │       ├── simulate.py
 │       └── simulation_settings.csv
+├── examples/
+│   └── run_test_dataset.py
 ├── experiments/
 │   ├── CANDID_simulation.py
 │   ├── CANDID_AD.py
@@ -90,52 +96,143 @@ reproduction of the software implementation and manuscript analysis workflows;
 it is not intended as a claim of pixel-identical regeneration of every
 manuscript figure on all systems.
 
-Large input data, model checkpoints, intermediate matrices and generated result
-files are intentionally excluded from version control. See `data/README.md` for
-the expected local data layout.
+Large manuscript input data, model checkpoints, intermediate matrices and
+generated result files are intentionally excluded from version control. The
+simulation test dataset is included under `data/test/` for reproducible software
+checking. See `data/README.md` for the expected local data layout.
+
+## Test Dataset
+
+A representative simulated dataset used in the CANDID study is provided for
+testing the complete workflow.
+
+Download:
+
+[Download the CANDID test dataset](https://raw.githubusercontent.com/Huitong-Mu/CANDID/main/data/test/adata14.h5ad)
+
+After downloading, place the file at:
+
+```text
+data/test/adata14.h5ad
+```
+
+The repository also includes `data/download_test_data.py`, which downloads the
+same file and verifies its SHA-256 checksum:
+
+```bash
+python data/download_test_data.py
+```
+
+## Input Format
+
+CANDID takes an AnnData object (`.h5ad`) with cells as observations and genes as
+variables. Gene-expression values are stored in `adata.X`, and the experimental
+condition must be provided in `adata.obs`.
+
+For the provided simulation test dataset:
+
+- `adata.X`: gene-expression matrix
+- `adata.obs["Groups"]`: binary experimental condition; `1` is control and `2`
+  is perturbed
+- `adata.obs["group"]`: simulated cellular-state label used for simulation
+  evaluation and optional OT preweighting
+- `adata.obs["Response_state"]`: simulated ground-truth response-state label
+  used only for evaluation
+
+The verified test dataset has 5,000 cells and 1,500 genes. Ground-truth
+simulation labels such as `Response_state` are not used to train CANDID. They
+are included only to reproduce the simulation evaluation reported in the
+manuscript.
 
 ## Quick Start
 
-```python
-import anndata as ad
-from candid import estimate_treatment_effects, learn_background_space
+Clone the repository:
 
-adata = ad.read_h5ad("data/adata14.h5ad")
-
-cf, model = learn_background_space(
-    adata=adata,
-    obs_label="Groups",
-    ref_label="1",
-    expr_label="2",
-    output_path="outputs/cf_matrices/CANDID_adata14_cf.npy",
-    covariate_keys=[],
-    latent_dim=40,
-    max_epochs=200,
-    batch_size=512,
-)
-
-cf, transport, ite_adata, ite_matrix = estimate_treatment_effects(
-    adata=adata,
-    cf_matrix=cf,
-    obs_label="Groups",
-    ref_label="1",
-    expr_label="2",
-    preweight_label="group",
-    smoothness=1e-4,
-    eps=1e-1,
-    expression_transform="log1p_scale",
-)
-
-ite_adata.write_h5ad("outputs/ite_matrices/CANDID_adata14_ite.h5ad")
+```bash
+git clone https://github.com/Huitong-Mu/CANDID.git
+cd CANDID
 ```
 
+Create the analysis environment and install CANDID:
+
+```bash
+conda env create -f environment.yml
+conda activate candid
+pip install -e .
+```
+
+Download or verify the test dataset:
+
+```bash
+python data/download_test_data.py
+```
+
+Run CANDID on the test dataset:
+
+```bash
+python examples/run_test_dataset.py \
+  --adata data/test/adata14.h5ad \
+  --out-dir results/test_dataset \
+  --epochs 200
+```
+
+For a short smoke check of the software path, use `--epochs 1`. The smoke
+setting is intended only to verify execution and does not reproduce manuscript
+analysis results.
+
+## Verifying the Run
+
+A successful run should create:
+
+```text
+results/test_dataset/
+├── background_space.npy
+├── counterfactual_expression.npy
+├── transport_matrix.npy
+├── cell_specific_effect.npy
+└── cell_specific_effect.h5ad
+```
+
+The script prints the number of cells and genes and the shapes of the
+background-space, counterfactual-expression, transport and perturbation-effect
+matrices.
+
+## Output
+
+The test workflow produces three main outputs:
+
+1. Counterfactual expression: `results/test_dataset/counterfactual_expression.npy`
+
+   Estimated counterfactual control expression for the perturbed cells based on
+   optimal-transport-weighted control references.
+
+2. Transport matrix: `results/test_dataset/transport_matrix.npy`
+
+   The entropy-regularized optimal-transport coupling between perturbed and
+   control cells in the learned background-state representation.
+
+3. Cell-specific perturbation effect:
+   `results/test_dataset/cell_specific_effect.npy` and
+   `results/test_dataset/cell_specific_effect.h5ad`
+
+   The model-based cell-specific perturbation-effect matrix, calculated as the
+   difference between the observed perturbed expression and its estimated
+   counterfactual control expression.
+
+For compatibility with earlier code, some files or variables may use the legacy
+name `ITE`; these quantities correspond to model-based cell-specific
+perturbation-effect estimates.
+
 ## Experiment Entrypoints
+
+The following scripts reproduce the manuscript analysis entrypoints. They use
+the same CANDID functions as the test workflow above.
 
 Simulation:
 
 ```bash
 python experiments/CANDID_simulation.py \
-  --adata data/adata14.h5ad \
+  --adata data/test/adata14.h5ad \
   --out-dir outputs/simulation
 ```
 
@@ -186,7 +283,7 @@ Component ablations:
 
 ```bash
 python experiments/CANDID_ablation.py \
-  --adata data/adata14.h5ad \
+  --adata data/test/adata14.h5ad \
   --full_cf outputs/simulation/cf_matrices/CANDID_adata14_cf.npy \
   --out_dir outputs/ablation \
   --methods wo_adv linear nn

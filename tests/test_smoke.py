@@ -83,8 +83,20 @@ def test_estimate_treatment_effects_toy_data() -> None:
     assert np.isfinite(ite_matrix).all()
 
 
+def test_simulation_test_dataset_metadata() -> None:
+    dataset = ROOT / "data" / "test" / "adata14.h5ad"
+    assert dataset.exists()
+
+    adata = ad.read_h5ad(dataset)
+    assert adata.shape == (5000, 1500)
+    for column in ["Groups", "group", "Response_state"]:
+        assert column in adata.obs
+    assert set(adata.obs["Groups"].astype(str)) == {"1", "2"}
+
+
 if __name__ == "__main__":
     test_weighted_quantile()
     test_make_ari_representation_shape()
     test_estimate_treatment_effects_toy_data()
+    test_simulation_test_dataset_metadata()
     print("Smoke test passed.")
