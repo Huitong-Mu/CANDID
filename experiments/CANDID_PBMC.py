@@ -199,278 +199,6 @@ def _bootstrap_spearman(
     return rho, float(np.nanpercentile(boot, 2.5)), float(np.nanpercentile(boot, 97.5))
 
 
-def _run_candid_subset(
-    adata: ad.AnnData,
-    estimation_idx: np.ndarray,
-    *,
-    output_prefix: Path,
-    obs_label: str,
-    ref_label,
-    expr_label,
-    preweight_label: str | None,
-    epochs: int,
-    latent_dim: int,
-    smoothness: float,
-    eps: float,
-    seed: int,
-) -> ad.AnnData:
-    cf_path = output_prefix.with_name(output_prefix.name + "_cf.npy")
-    ite_path = output_prefix.with_name(output_prefix.name + "_ite.h5ad")
-    if cf_path.exists() and ite_path.exists():
-        return ad.read_h5ad(ite_path)
-    subset = adata[estimation_idx].copy()
-    cf, _ = learn_background_space(
-        adata=subset,
-        obs_label=obs_label,
-        ref_label=ref_label,
-        expr_label=expr_label,
-        output_path=cf_path,
-        covariate_keys=[],
-        batch_key=None,
-        scale_input=True,
-        latent_dim=latent_dim,
-        max_epochs=epochs,
-        batch_size=512,
-        seed=seed,
-    )
-    _, _, ite, _ = estimate_treatment_effects(
-        adata=subset,
-        cf_matrix=cf,
-        obs_label=obs_label,
-        ref_label=ref_label,
-        expr_label=expr_label,
-        smoothness=smoothness,
-        eps=eps,
-        preweight_label=preweight_label,
-        expression_transform="log1p_scale",
-    )
-    ite.write_h5ad(ite_path, compression="gzip")
-    return ite
-
-
-def run_ifn_donor_paired_validation(
-    *,
-    adata_path: Path,
-    out_dir: Path,
-    obs_label: str,
-    ref_label: str,
-    expr_label: str,
-    donor_label: str,
-    celltype_label: str,
-    epochs: int,
-    latent_dim: int,
-    smoothness: float,
-    eps: float,
-    n_splits: int,
-    validation_fraction: float,
-    min_cells_per_stratum: int,
-    expression_layer: str | None,
-    n_bootstrap: int,
-    seed: int,
-) -> None:
-    """Run the Fig. 6 donor-paired IFN validation workflow."""
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    adata = ad.read_h5ad(adata_path)
-    adata.obs_names_make_unique()
-    adata.var_names_make_unique()
-    for key in (obs_label, donor_label, celltype_label):
-        if key not in adata.obs:
-            raise KeyError(f"AnnData.obs does not contain {key!r}.")
-        adata.obs[key] = adata.obs[key].astype(str).astype("category")
-
-    genes = [gene for gene in CORE_IFN_GENES if gene in adata.var_names]
-    if len(genes) < 4:
-        raise ValueError("Fewer than four predefined core IFN genes are present.")
-    canonical = [gene for gene in CANONICAL_IFN_GENES if gene in genes]
-    ref = _coerce_label(ref_label)
-    expr = _coerce_label(expr_label)
-
-    metadata = {
-        "analysis": "Methods 2.3.4 / Fig. 6 donor-paired IFN validation",
-        "core_ifn_genes": genes,
-        "canonical_ifn_genes": canonical,
-        "n_splits": n_splits,
-        "validation_fraction": validation_fraction,
-        "min_cells_per_stratum": min_cells_per_stratum,
-        "latent_dim": latent_dim,
-        "epochs": epochs,
-        "smoothness": smoothness,
-        "sinkhorn_epsilon": eps,
-        "seed": seed,
-        "n_bootstrap": n_bootstrap,
-    }
-    (out_dir / "run_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-
-    splits = make_stratified_splits(
-        adata,
-        donor_label=donor_label,
-        obs_label=obs_label,
-        celltype_label=celltype_label,
-        n_splits=n_splits,
-        validation_fraction=validation_fraction,
-        seed=seed,
-    )
-
-    pair_rows = []
-    gene_rows = []
-    for split_id, (estimation_idx, validation_idx) in enumerate(splits, start=1):
-        ite = _run_candid_subset(
-            adata,
-            estimation_idx,
-            output_prefix=out_dir / f"split_{split_id:02d}",
-            obs_label=obs_label,
-            ref_label=ref,
-            expr_label=expr,
-            preweight_label=celltype_label,
-            epochs=epochs,
-            latent_dim=latent_dim,
-            smoothness=smoothness,
-            eps=eps,
-            seed=seed,
-        )
-        observed = _observed_validation_response(
-            adata,
-            validation_idx,
-            genes=genes,
-            donor_label=donor_label,
-            obs_label=obs_label,
-            celltype_label=celltype_label,
-            ref_label=ref_label,
-            expr_label=expr_label,
-            layer=expression_layer,
-            min_cells_per_stratum=min_cells_per_stratum,
-        )
-        candid = _candid_split_response(
-            ite,
-            genes=genes,
-            donor_label=donor_label,
-            celltype_label=celltype_label,
-            min_cells_per_stratum=min_cells_per_stratum,
-        )
-        observed = _score_ifn_program(_zscore_columns(observed, genes), genes)
-        candid = _score_ifn_program(_zscore_columns(candid, genes), genes)
-        merged = observed.merge(candid, on=["donor", "cell_type"], suffixes=("_observed", "_candid"))
-        merged["split"] = split_id
-        pair_rows.append(
-            merged[
-                [
-                    "split",
-                    "donor",
-                    "cell_type",
-                    "ifn_magnitude_score_observed",
-                    "ifn_magnitude_score_candid",
-                    "ifn_directionality_score_observed",
-                    "ifn_directionality_score_candid",
-                ]
-            ]
-        )
-        for gene in canonical:
-            gene_rows.append(
-                merged[["split", "donor", "cell_type", f"{gene}_observed", f"{gene}_candid"]]
-                .rename(columns={f"{gene}_observed": "observed", f"{gene}_candid": "candid"})
-                .assign(gene=gene)
-            )
-
-    pair_table = pd.concat(pair_rows, ignore_index=True) if pair_rows else pd.DataFrame()
-    gene_table = pd.concat(gene_rows, ignore_index=True) if gene_rows else pd.DataFrame()
-    pair_table.to_csv(out_dir / "ifn_donor_celltype_split_scores.csv", index=False)
-    gene_table.to_csv(out_dir / "canonical_ifn_gene_split_scores.csv", index=False)
-
-    pair_score_columns = [
-        "ifn_magnitude_score_observed",
-        "ifn_magnitude_score_candid",
-        "ifn_directionality_score_observed",
-        "ifn_directionality_score_candid",
-    ]
-    if not pair_table.empty:
-        pair_summary = (
-            pair_table.groupby(["donor", "cell_type"], observed=True)[pair_score_columns]
-            .agg(["median", lambda x: x.quantile(0.25), lambda x: x.quantile(0.75)])
-            .reset_index()
-        )
-        pair_summary.columns = [
-            "_".join([part for part in col if part]).replace("<lambda_0>", "q1").replace("<lambda_1>", "q3")
-            for col in pair_summary.columns.to_flat_index()
-        ]
-        pair_summary.to_csv(out_dir / "ifn_donor_celltype_median_scores.csv", index=False)
-    else:
-        pd.DataFrame().to_csv(out_dir / "ifn_donor_celltype_median_scores.csv", index=False)
-
-    if not gene_table.empty:
-        gene_summary = (
-            gene_table.groupby(["gene", "donor", "cell_type"], observed=True)[["observed", "candid"]]
-            .agg(["median", lambda x: x.quantile(0.25), lambda x: x.quantile(0.75)])
-            .reset_index()
-        )
-        gene_summary.columns = [
-            "_".join([part for part in col if part]).replace("<lambda_0>", "q1").replace("<lambda_1>", "q3")
-            for col in gene_summary.columns.to_flat_index()
-        ]
-        gene_summary.to_csv(out_dir / "canonical_ifn_gene_median_scores.csv", index=False)
-    else:
-        pd.DataFrame().to_csv(out_dir / "canonical_ifn_gene_median_scores.csv", index=False)
-
-    split_metrics = []
-    if not pair_table.empty:
-        for split_id, sub in pair_table.groupby("split", observed=True):
-            for score in ("magnitude", "directionality"):
-                rho, lo, hi = _bootstrap_spearman(
-                    sub,
-                    x_col=f"ifn_{score}_score_observed",
-                    y_col=f"ifn_{score}_score_candid",
-                    n_bootstrap=n_bootstrap,
-                    seed=seed + int(split_id),
-                )
-                split_metrics.append(
-                    {
-                        "split": split_id,
-                        "endpoint": f"IFN_{score}",
-                        "spearman_rho": rho,
-                        "ci_low": lo,
-                        "ci_high": hi,
-                    }
-                )
-    if not gene_table.empty:
-        for (split_id, gene), sub in gene_table.groupby(["split", "gene"], observed=True):
-            rho, lo, hi = _bootstrap_spearman(
-                sub,
-                x_col="observed",
-                y_col="candid",
-                n_bootstrap=n_bootstrap,
-                seed=seed + int(split_id),
-            )
-            sign = float(np.mean(np.sign(sub["observed"]) == np.sign(sub["candid"]))) if not sub.empty else np.nan
-            split_metrics.append(
-                {
-                    "split": split_id,
-                    "endpoint": gene,
-                    "spearman_rho": rho,
-                    "ci_low": lo,
-                    "ci_high": hi,
-                    "sign_concordance": sign,
-                }
-            )
-    split_metrics = pd.DataFrame(split_metrics)
-    if "sign_concordance" not in split_metrics.columns:
-        split_metrics["sign_concordance"] = np.nan
-    split_metrics.to_csv(out_dir / "ifn_validation_split_metrics.csv", index=False)
-    if not split_metrics.empty:
-        endpoint_summary = (
-            split_metrics.groupby("endpoint", observed=True)
-            .agg(
-                median_spearman_rho=("spearman_rho", "median"),
-                q1_spearman_rho=("spearman_rho", lambda x: x.quantile(0.25)),
-                q3_spearman_rho=("spearman_rho", lambda x: x.quantile(0.75)),
-                median_sign_concordance=("sign_concordance", "median"),
-            )
-            .reset_index()
-        )
-        endpoint_summary.to_csv(out_dir / "ifn_validation_endpoint_summary.csv", index=False)
-    else:
-        pd.DataFrame().to_csv(out_dir / "ifn_validation_endpoint_summary.csv", index=False)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--adata", required=True, help="Input Kang PBMC .h5ad file.")
@@ -482,9 +210,9 @@ def main() -> None:
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--latent-dim", type=int)
     parser.add_argument("--skip-main-run", action="store_true", help="Skip the default full CANDID run and execute only requested validation routines.")
-    parser.add_argument("--run-ifn-validation", action="store_true", help="Run the earlier donor-paired validation demo.")
+    parser.add_argument("--run-ifn-validation", action="store_true", help="Run the Figure 6 strict A/B validation.")
     parser.add_argument("--donor-label", default="donor")
-    parser.add_argument("--validation-epochs", type=int, default=400)
+    parser.add_argument("--validation-epochs", type=int, default=20)
     parser.add_argument("--validation-splits", type=int, default=10)
     parser.add_argument("--validation-fraction", type=float, default=0.5)
     parser.add_argument("--validation-smoothness", type=float, default=1e-4)
@@ -525,25 +253,15 @@ def main() -> None:
             profile="pbmc_pooled",
         )
     if args.run_ifn_validation:
-        run_ifn_donor_paired_validation(
-            adata_path=Path(args.adata),
-            out_dir=Path(args.out_dir) / "ifn_donor_paired_validation",
-            obs_label=args.obs_label,
-            ref_label=args.ref_label,
-            expr_label=args.expr_label,
-            donor_label=args.donor_label,
-            celltype_label=args.preweight_label or "cell_type",
-            epochs=args.validation_epochs,
-            latent_dim=args.latent_dim if args.latent_dim is not None else 40,
-            smoothness=args.validation_smoothness,
-            eps=args.validation_eps,
+        from argparse import Namespace
+        from pbmc_validation import run
+        run(Namespace(
+            adata=Path(args.adata),
+            output_dir=Path(args.out_dir) / "ifn_donor_paired_validation",
             n_splits=args.validation_splits,
-            validation_fraction=args.validation_fraction,
-            min_cells_per_stratum=args.min_cells_per_stratum,
-            expression_layer=args.validation_layer,
-            n_bootstrap=args.bootstrap_iterations,
-            seed=args.seed,
-        )
+            max_epochs=args.validation_epochs, batch_size=1024,
+        ))
+
 
 
 if __name__ == "__main__":

@@ -371,3 +371,8 @@ The five component variants and their Dataset A/B evaluation commands are
 documented in [ablations](experiments/ablation/README.md).
 The historical Table S5 and Dataset B summary are under
 [reference results](experiments/reference/).
+
+AD GSEA commands and frozen gene sets are documented in
+[AD GSEA](experiments/ad_gsea/README.md). Figure 6 and Supplementary Figure S11
+use the [strict A/B PBMC workflow](experiments/PBMC_validation.md), including
+mean differences, common A-control scales, paired Wilcoxon tests and BH correction.

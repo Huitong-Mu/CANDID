@@ -1,0 +1,3 @@
+cell_type,collection,pathway,ES,NES,nominal_p,FDR,leading_edge_genes,overlap_summary
+mg,GO_BP,Phospholipase C-activating G Protein-Coupled Receptor Signaling Pathway (GO:0007200),-0.9378484961468361,-1.5192020961030974,0.0,0.015082539272966317,CX3CR1;P2RY12;LPAR6,14
+oligo,Hallmark,Angiogenesis,0.892934717266577,1.656252216483516,0.01818181818181818,0.023790642347343377,SPP1,11
