@@ -22,7 +22,7 @@ import numpy as np
 import torch
 from scipy import sparse
 from sklearn.decomposition import PCA
-from sklearn.metrics import pairwise_distances
+from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import StandardScaler
 
 os.environ.setdefault("NUMBA_CACHE_DIR", os.path.join(tempfile.gettempdir(), "candid_numba_cache"))
@@ -31,10 +31,7 @@ os.environ.setdefault("MPLCONFIGDIR", os.path.join(tempfile.gettempdir(), "candi
 
 import scanpy as sc
 
-try:
-    from .sinkhorn_knopp import SinkhornKnopp
-except ImportError:  # pragma: no cover - supports direct script execution.
-    from sinkhorn_knopp import SinkhornKnopp
+from .ot import matching_cost, solve_transport
 
 
 LOGGER = logging.getLogger(__name__)
@@ -217,6 +214,12 @@ def learn_background_space(
     trainer_params: Mapping[str, Any] | None = None,
     model_save_path: str | Path | None = None,
     seed: int = 42,
+    *,
+    log1p_input: bool = False,
+    early_stopping_patience: int = 30,
+    check_val_every_n_epoch: int = 10,
+    model_condition_key: str = "model_condition",
+    remap_control: bool = True,
 ) -> tuple[np.ndarray, Any]:
     """Train the representation model and return the background latent matrix.
 
@@ -260,10 +263,15 @@ def learn_background_space(
         is_count_data = False
     else:
         is_count_data = recon_loss.lower() in {"nb", "zinb"}
+    if log1p_input:
+        if scale_input or is_count_data or layer is not None:
+            raise ValueError("log1p_input requires unscaled Gaussian input from adata.X.")
+        sc.pp.log1p(data)
 
-    data.obs["model_condition"] = data.obs[obs_label].astype(str).copy()
-    data.obs.loc[data.obs[obs_label] == str(ref_label), "model_condition"] = "control"
-    data.obs["model_condition"] = data.obs["model_condition"].astype("category")
+    data.obs[model_condition_key] = data.obs[obs_label].astype(str)
+    if remap_control:
+        data.obs.loc[data.obs[obs_label] == str(ref_label), model_condition_key] = "control"
+    data.obs[model_condition_key] = data.obs[model_condition_key].astype("category")
 
     if dosage_key is not None:
         if dosage_key not in data.obs:
@@ -273,7 +281,7 @@ def learn_background_space(
     _reset_backend_registry(data, backend)
     backend.CPA.setup_anndata(
         data,
-        perturbation_key="model_condition",
+        perturbation_key=model_condition_key,
         control_group="control",
         dosage_key=dosage_key,
         batch_key=batch_key,
@@ -313,8 +321,8 @@ def learn_background_space(
         use_gpu=torch.cuda.is_available(),
         batch_size=batch_size,
         plan_kwargs=plan,
-        early_stopping_patience=30,
-        check_val_every_n_epoch=10,
+        early_stopping_patience=early_stopping_patience,
+        check_val_every_n_epoch=check_val_every_n_epoch,
         save_path=False,
     )
 
@@ -366,22 +374,23 @@ def weighted_quantile(
     return sorted_values[indices, np.arange(values.shape[1])]
 
 
-def _stratified_source_weights(
-    expr_type: np.ndarray,
-    ref_type: np.ndarray,
-) -> np.ndarray:
-    """Set perturbed-cell marginals proportional to control composition."""
-
-    weights = np.zeros(expr_type.shape[0], dtype=np.float64)
-    for cell_type in sorted(set(expr_type)):
-        expr_mask = expr_type == cell_type
-        n_expr = int(expr_mask.sum())
-        n_ref = int(np.sum(ref_type == cell_type))
-        if n_expr > 0:
-            weights[expr_mask] = n_ref / n_expr
-    if weights.sum() <= 0:
-        raise ValueError("No shared categories were found for stratified preweighting.")
-    return weights[:, None] / weights.sum()
+def _smooth_effects_by_group(matrix, latent, groups, neighbors, strength):
+    smoothed = np.asarray(matrix, dtype=np.float32).copy()
+    for group in np.unique(groups):
+        idx = np.flatnonzero(groups == group)
+        if idx.size < 3:
+            continue
+        group_latent = latent[idx]
+        k = min(neighbors, idx.size)
+        model = NearestNeighbors(n_neighbors=k).fit(group_latent)
+        distances, indices = model.kneighbors(group_latent)
+        scale = np.median(distances[:, 1:])
+        scale = scale if np.isfinite(scale) and scale > 0 else 1.0
+        weights = np.exp(-(distances ** 2) / (2 * scale ** 2))
+        weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
+        local = np.einsum("ij,ijk->ik", weights, smoothed[idx][indices])
+        smoothed[idx] = (1.0 - strength) * smoothed[idx] + strength * local
+    return smoothed
 
 
 def estimate_treatment_effects(
@@ -401,6 +410,11 @@ def estimate_treatment_effects(
     distance_metric: str = "sqeuclidean",
     ari_rep_n_pcs: int = 15,
     enforce_preweight_match: bool = False,
+    *,
+    ot_method: str = "affinity",
+    ot_max_iterations: int | None = None,
+    effect_smoothing_neighbors: int = 30,
+    effect_smoothing_strength: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, ad.AnnData, np.ndarray]:
     """Estimate CANDID ITEs by OT matching in the CF space."""
 
@@ -424,37 +438,25 @@ def estimate_treatment_effects(
 
     cf_expr = cf[expr_mask]
     cf_ref = cf[ref_mask]
-    distance = pairwise_distances(cf_expr, cf_ref, metric=distance_metric)
-    median_distance = float(np.median(distance))
-    if median_distance <= 0 or not np.isfinite(median_distance):
-        median_distance = 1e-5
-    scaled_distance = distance / median_distance
-
-    if smoothness <= 0:
-        raise ValueError("smoothness must be positive.")
-    affinity = np.exp(-scaled_distance / float(smoothness))
-    affinity = np.nan_to_num(affinity, nan=0.0, posinf=1.0, neginf=0.0)
-    if np.all(affinity < 1e-12):
-        affinity = np.exp(-scaled_distance)
-    affinity = np.maximum(affinity, 1e-20)
-
-    n_expr, n_ref = affinity.shape
-    source_weight = np.ones((n_expr, 1), dtype=np.float64) / n_expr
-    target_weight = np.ones((n_ref, 1), dtype=np.float64) / n_ref
-
+    cost = matching_cost(cf_expr, cf_ref, metric=distance_metric)
+    expr_type = ref_type = None
     if preweight_label is not None:
         if preweight_label not in adata.obs:
             raise KeyError(f"AnnData.obs does not contain {preweight_label!r}.")
         expr_type = adata.obs.loc[expr_mask, preweight_label].astype(str).to_numpy()
         ref_type = adata.obs.loc[ref_mask, preweight_label].astype(str).to_numpy()
-        source_weight = _stratified_source_weights(expr_type, ref_type)
-        if enforce_preweight_match:
-            affinity[expr_type[:, None] != ref_type[None, :]] = 1e-20
 
-    LOGGER.info("Solving Sinkhorn-Knopp OT: perturbed=%s, control=%s", n_expr, n_ref)
-    sinkhorn = SinkhornKnopp(setr=source_weight, setc=target_weight, epsilon=eps)
-    transport = np.asarray(sinkhorn.fit(affinity), dtype=np.float64)
-    weights = transport / (transport.sum(axis=1, keepdims=True) + 1e-12)
+    transport = solve_transport(
+        cost, method=ot_method, smoothness=smoothness, epsilon=eps,
+        source_groups=expr_type, target_groups=ref_type,
+        mask_cross_group=enforce_preweight_match, max_iterations=ot_max_iterations,
+    )
+    rows = transport.sum(axis=1, keepdims=True)
+    if ot_method == "affinity":
+        weights = transport / (rows + 1e-12)
+    else:
+        weights = transport / np.maximum(rows, 1e-15)
+    n_expr = cf_expr.shape[0]
 
     expression = prepare_expression_matrix(
         adata,
@@ -482,6 +484,16 @@ def estimate_treatment_effects(
     else:
         raise ValueError("mode must be 'parametric' or 'non_parametric'.")
 
+    raw_ite = ite_matrix
+    if effect_smoothing_strength:
+        if (expr_type is None or mode_key != "parametric"
+                or effect_smoothing_neighbors < 2 or not 0 < effect_smoothing_strength <= 1):
+            raise ValueError("Effect smoothing requires parametric effects, group labels, "
+                             "at least two neighbors and strength in (0, 1].")
+        ite_matrix = _smooth_effects_by_group(
+            ite_matrix, cf_expr, expr_type, effect_smoothing_neighbors, effect_smoothing_strength
+        )
+
     ite = ad.AnnData(
         X=np.asarray(ite_matrix, dtype=np.float32),
         obs=adata.obs.loc[expr_mask].copy(),
@@ -493,6 +505,8 @@ def estimate_treatment_effects(
         ite_matrix, n_pcs=ari_rep_n_pcs, random_state=42
     )
     ite.obsm["latent"] = cf_expr
+    if effect_smoothing_strength:
+        ite.layers["ite_raw"] = np.asarray(raw_ite, dtype=np.float32)
     ite.uns["candid"] = {
         "obs_label": obs_label,
         "ref_label": str(ref_label),
@@ -500,6 +514,9 @@ def estimate_treatment_effects(
         "preweight_label": preweight_label,
         "expression_transform": expression_transform,
         "smoothness": float(smoothness),
-        "sinkhorn_epsilon": float(eps),
+        "ot_method": ot_method,
+        "effect_smoothing_strength": float(effect_smoothing_strength),
     }
+    if ot_method in {"affinity", "simulation"}:
+        ite.uns["candid"]["sinkhorn_epsilon"] = float(eps)
     return cf, transport, ite, np.asarray(ite_matrix, dtype=np.float32)

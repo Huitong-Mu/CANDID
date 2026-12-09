@@ -225,10 +225,11 @@ perturbation-effect estimates.
 
 ## Experiment Entrypoints
 
-The following scripts reproduce the manuscript analysis entrypoints. They use
-the same CANDID functions as the test workflow above.
+The CANDID training and matching profiles have separate settings. See
+[Figure provenance and training profiles](experiments/figure_provenance.md)
+for the input artifacts, historical workflows and remaining reproduction steps.
 
-Simulation:
+Simulation Dataset A:
 
 ```bash
 python experiments/CANDID_simulation.py \
@@ -236,15 +237,23 @@ python experiments/CANDID_simulation.py \
   --out-dir outputs/simulation
 ```
 
-Alzheimer disease:
+Use `--profile simulation_b` for the Dataset B core effects before
+split-half calibration. Use `--profile legacy` to run the earlier GitHub
+demonstration settings.
+
+Alzheimer disease (use the processed expression matrix):
 
 ```bash
 python experiments/CANDID_AD.py \
-  --adata data/alzheimer_data.h5ad \
+  --adata data/alzheimer_cinemaot_exact.h5ad \
   --out-dir outputs/ad
 ```
 
-Kang IFN-beta PBMC:
+Add `--run-spp1-pool-loo` for the pooled-library sensitivity analysis
+(Supplementary Fig. S6). An existing Figure 5 effect file can be passed with
+`--full-ite` when running the leave-one-out analysis.
+
+Kang IFN-beta PBMC (pooled, with a `counts` layer):
 
 ```bash
 python experiments/CANDID_PBMC.py \
@@ -252,32 +261,15 @@ python experiments/CANDID_PBMC.py \
   --out-dir outputs/pbmc
 ```
 
-Optional manuscript validation demos:
+For each predefined Figure 6 split, supply the disjoint A and B AnnData files
+and the split seed to run encoder training and B-to-A OT:
 
 ```bash
-# Methods 2.3.4 / Fig. 6: donor-paired held-out IFN validation.
 python experiments/CANDID_PBMC.py \
-  --adata data/kang_normalized_hvg.h5ad \
-  --out-dir outputs/pbmc_validation \
-  --skip-main-run \
-  --run-ifn-validation \
-  --donor-label donor
-
-# Supplementary Methods S5 / Supplementary Fig. S8: AD SPP1 pooled-library
-# leave-one-out sensitivity analysis.
-python experiments/CANDID_AD.py \
-  --adata data/alzheimer_data.h5ad \
-  --out-dir outputs/ad_spp1_sensitivity \
-  --skip-main-run \
-  --run-spp1-pool-loo \
-  --pool-label donor_pool
+  --adata data/kang_A.h5ad --heldout-b data/kang_B.h5ad \
+  --seed 42 --out-dir outputs/pbmc_seed42
 ```
 
-The PBMC validation uses the predefined core IFN genes from the manuscript and
-splits cells within donor x condition x cell-type strata. The AD sensitivity
-analysis treats `AD1_AD2`, `AD3_AD4`, `AD5_AD6`, `Ct1_Ct2`, `Ct3_Ct4` and
-`Ct5_Ct6` as pooled-library labels; it does not infer unresolved per-nucleus
-donor identities.
 
 Component ablations:
 

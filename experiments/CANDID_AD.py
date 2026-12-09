@@ -23,8 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from candid import estimate_treatment_effects, learn_background_space
-from CANDID_runner import run_candid
+from CANDID_runner import fit_and_match, run_candid
 
 
 AD_POOLS = ("AD1_AD2", "AD3_AD4", "AD5_AD6", "Ct1_Ct2", "Ct3_Ct4", "Ct5_Ct6")
@@ -113,38 +112,15 @@ def _run_candid_adata(
     epochs: int,
     latent_dim: int,
     smoothness: float,
-    eps: float,
     seed: int,
+    profile: str,
 ) -> ad.AnnData:
     cf_path = output_prefix.with_name(output_prefix.name + "_cf.npy")
     ite_path = output_prefix.with_name(output_prefix.name + "_ite.h5ad")
-    if cf_path.exists() and ite_path.exists():
-        return ad.read_h5ad(ite_path)
-
-    cf, _ = learn_background_space(
-        adata=adata,
-        obs_label=obs_label,
-        ref_label=ref_label,
-        expr_label=expr_label,
-        output_path=cf_path,
-        covariate_keys=[],
-        batch_key=None,
-        scale_input=True,
-        latent_dim=latent_dim,
-        max_epochs=epochs,
-        batch_size=512,
-        seed=seed,
-    )
-    _, _, ite, _ = estimate_treatment_effects(
-        adata=adata,
-        cf_matrix=cf,
-        obs_label=obs_label,
-        ref_label=ref_label,
-        expr_label=expr_label,
-        smoothness=smoothness,
-        eps=eps,
-        preweight_label=preweight_label,
-        expression_transform="log1p_scale",
+    _, _, ite = fit_and_match(
+        adata, profile=profile, obs_label=obs_label, ref_label=ref_label, expr_label=expr_label,
+        output_path=cf_path, preweight_label=preweight_label, max_epochs=epochs,
+        latent_dim=latent_dim, seed=seed, transport_overrides={"smoothness": smoothness},
     )
     ite.write_h5ad(ite_path, compression="gzip")
     return ite
@@ -167,8 +143,9 @@ def run_spp1_pool_leave_one_out(
     min_cells_per_pool_celltype: int,
     min_pools_per_celltype: int,
     seed: int,
+    full_ite_path: Path | None = None,
 ) -> None:
-    """Run the Supplementary Fig. S8 pooled-library sensitivity analysis."""
+    """Run the Supplementary Fig. S6 pooled-library sensitivity analysis."""
 
     out_dir.mkdir(parents=True, exist_ok=True)
     adata = ad.read_h5ad(adata_path)
@@ -203,26 +180,24 @@ def run_spp1_pool_leave_one_out(
         "epochs": epochs,
         "batch_size": 512,
         "smoothness": smoothness,
-        "sinkhorn_epsilon": eps,
+        "sinkhorn_tolerance": 1e-9,
         "seed": seed,
         "min_cells_per_pool_celltype": min_cells_per_pool_celltype,
         "min_pools_per_celltype": min_pools_per_celltype,
     }
     (out_dir / "run_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
-    full_ite = _run_candid_adata(
-        adata,
-        output_prefix=out_dir / "full_candid",
-        obs_label=obs_label,
-        ref_label=ref,
-        expr_label=expr,
-        preweight_label=celltype_label,
-        epochs=epochs,
-        latent_dim=latent_dim,
-        smoothness=smoothness,
-        eps=eps,
-        seed=seed,
-    )
+    if full_ite_path is not None:
+        full_ite = ad.read_h5ad(full_ite_path)
+        full_ite.obs[pool_label] = adata.obs[pool_label].reindex(full_ite.obs_names)
+        if full_ite.obs[pool_label].isna().any():
+            raise ValueError("Full-data ITE cells do not align with AD expression data.")
+    else:
+        full_ite = _run_candid_adata(
+            adata, output_prefix=out_dir / "full_candid", obs_label=obs_label,
+            ref_label=ref, expr_label=expr, preweight_label=celltype_label,
+            epochs=400, latent_dim=latent_dim, smoothness=0.05, seed=seed, profile="ad",
+        )
     full_cells = _gene_effect_table(full_ite, target_gene, pool_label, celltype_label)
     full_pool, full_summary = _summarize_pool_balanced_effects(
         full_cells,
@@ -247,8 +222,8 @@ def run_spp1_pool_leave_one_out(
             epochs=epochs,
             latent_dim=latent_dim,
             smoothness=smoothness,
-            eps=eps,
             seed=seed,
+            profile="ad_loo",
         )
         loo_cells = _gene_effect_table(loo_ite, target_gene, pool_label, celltype_label)
         _, loo_summary = _summarize_pool_balanced_effects(
@@ -290,12 +265,13 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=400)
     parser.add_argument("--latent-dim", type=int, default=40)
     parser.add_argument("--skip-main-run", action="store_true", help="Skip the default full CANDID run and execute only requested validation routines.")
-    parser.add_argument("--run-spp1-pool-loo", action="store_true", help="Run Supplementary Methods S5 / Supplementary Fig. S8 demo.")
+    parser.add_argument("--run-spp1-pool-loo", action="store_true", help="Run Supplementary Methods S5 / Supplementary Fig. S6 demo.")
     parser.add_argument("--pool-label", default="donor_pool")
     parser.add_argument("--target-gene", default="SPP1")
     parser.add_argument("--loo-epochs", type=int, default=300)
     parser.add_argument("--loo-smoothness", type=float, default=0.05)
-    parser.add_argument("--loo-eps", type=float, default=1e-1)
+    parser.add_argument("--loo-eps", type=float, default=1e-1, help=argparse.SUPPRESS)
+    parser.add_argument("--full-ite", type=Path, help="Reuse the full-data Figure 5 ITE in the pooled-library analysis.")
     parser.add_argument("--min-cells-per-pool-celltype", type=int, default=20)
     parser.add_argument("--min-pools-per-celltype", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42)
@@ -312,6 +288,7 @@ def main() -> None:
             max_epochs=args.epochs,
             latent_dim=args.latent_dim,
             tag="AD",
+            profile="ad",
         )
     if args.run_spp1_pool_loo:
         run_spp1_pool_leave_one_out(
@@ -330,6 +307,10 @@ def main() -> None:
             min_cells_per_pool_celltype=args.min_cells_per_pool_celltype,
             min_pools_per_celltype=args.min_pools_per_celltype,
             seed=args.seed,
+            full_ite_path=(
+                args.full_ite if args.skip_main_run or args.full_ite else
+                Path(args.out_dir) / "ite_matrices" / "CANDID_AD_ite.h5ad"
+            ),
         )
 
 

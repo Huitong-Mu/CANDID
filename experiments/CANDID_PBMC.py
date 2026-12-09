@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from candid import estimate_treatment_effects, learn_background_space
-from CANDID_runner import run_candid
+from CANDID_runner import match_pbmc_heldout, run_candid
 
 
 CORE_IFN_GENES = (
@@ -478,11 +478,11 @@ def main() -> None:
     parser.add_argument("--obs-label", default="condition")
     parser.add_argument("--ref-label", default="ctrl")
     parser.add_argument("--expr-label", default="stimulated")
-    parser.add_argument("--preweight-label", default="cell_type")
-    parser.add_argument("--epochs", type=int, default=400)
-    parser.add_argument("--latent-dim", type=int, default=40)
+    parser.add_argument("--preweight-label", default=None)
+    parser.add_argument("--epochs", type=int)
+    parser.add_argument("--latent-dim", type=int)
     parser.add_argument("--skip-main-run", action="store_true", help="Skip the default full CANDID run and execute only requested validation routines.")
-    parser.add_argument("--run-ifn-validation", action="store_true", help="Run the Methods 2.3.4 / Fig. 6 validation demo.")
+    parser.add_argument("--run-ifn-validation", action="store_true", help="Run the earlier donor-paired validation demo.")
     parser.add_argument("--donor-label", default="donor")
     parser.add_argument("--validation-epochs", type=int, default=400)
     parser.add_argument("--validation-splits", type=int, default=10)
@@ -493,7 +493,23 @@ def main() -> None:
     parser.add_argument("--min-cells-per-stratum", type=int, default=2)
     parser.add_argument("--bootstrap-iterations", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--heldout-b", type=Path,
+        help="For the Figure 6 core, read estimation A via --adata and held-out B here.",
+    )
     args = parser.parse_args()
+
+    if args.heldout_b is not None:
+        out_dir = Path(args.out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        transport, effect = match_pbmc_heldout(
+            ad.read_h5ad(args.adata), ad.read_h5ad(args.heldout_b),
+            output_path=out_dir / "CANDID_PBMC_A_cf.npy", seed=args.seed,
+            max_epochs=args.epochs,
+        )
+        np.save(out_dir / "CANDID_PBMC_B_to_A_transport.npy", transport)
+        effect.write_h5ad(out_dir / "CANDID_PBMC_B_ite.h5ad", compression="gzip")
+        return
 
     if not args.skip_main_run:
         run_candid(
@@ -506,6 +522,7 @@ def main() -> None:
             max_epochs=args.epochs,
             latent_dim=args.latent_dim,
             tag="PBMC",
+            profile="pbmc_pooled",
         )
     if args.run_ifn_validation:
         run_ifn_donor_paired_validation(
@@ -515,9 +532,9 @@ def main() -> None:
             ref_label=args.ref_label,
             expr_label=args.expr_label,
             donor_label=args.donor_label,
-            celltype_label=args.preweight_label,
+            celltype_label=args.preweight_label or "cell_type",
             epochs=args.validation_epochs,
-            latent_dim=args.latent_dim,
+            latent_dim=args.latent_dim if args.latent_dim is not None else 40,
             smoothness=args.validation_smoothness,
             eps=args.validation_eps,
             n_splits=args.validation_splits,

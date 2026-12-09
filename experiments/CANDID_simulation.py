@@ -16,7 +16,12 @@ def main() -> None:
     parser.add_argument("--ref-label", default="1")
     parser.add_argument("--expr-label", default="2")
     parser.add_argument("--preweight-label", default="group")
-    parser.add_argument("--epochs", type=int, default=200)
+    parser.add_argument(
+        "--profile", default="simulation_a",
+        choices=("simulation_a", "simulation_a_200", "simulation_b", "legacy"),
+        help="Dataset A, historical 200-epoch Dataset A variant, Dataset B core, or previous GitHub demo.",
+    )
+    parser.add_argument("--epochs", type=int)
     parser.add_argument("--latent-dim", type=int, default=40)
     args = parser.parse_args()
 
@@ -30,6 +35,7 @@ def main() -> None:
         max_epochs=args.epochs,
         latent_dim=args.latent_dim,
         tag=Path(args.adata).stem,
+        profile=args.profile,
     )
 
 
