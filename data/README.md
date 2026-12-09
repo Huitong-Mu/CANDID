@@ -105,10 +105,8 @@ SEM across seeds. Use `--methods` or `--seeds` to run a subset.
 
 The [per-seed scores](simulation/dataset_b_reference/counterfactual_truth_metrics_by_seed.csv)
 and [summary](simulation/dataset_b_reference/counterfactual_truth_metrics_summary.csv)
-were recomputed from the final prediction files used for Figure 4C/D. The
-CANDID rows use its final stability-calibrated effects. See the
-[figure provenance](../experiments/figure_provenance.md) for the upstream
-training and calibration workflow. Some methods submit effects for different
+were recomputed from the final prediction files used for Figure 4C/D.
+Some methods submit effects for different
 source cells. For example, the original forward CellFlow predictions are
 indexed by control cells. The evaluator uses the supplied cell IDs.
 

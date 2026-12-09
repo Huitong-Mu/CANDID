@@ -28,5 +28,3 @@ python experiments/baselines/pairing.py --adata outputs/dataset_b/adata0.h5ad --
 
 Repeat for seeds 0–9. `experiments/evaluate_dataset_b.py` scores the saved
 effects and emits paired Wilcoxon tests and Holm adjustments within each metric.
-The final CANDID figure scores use stability-calibrated effects from the
-historical workflow documented in `experiments/figure_provenance.md`.

@@ -86,9 +86,7 @@ python experiments/evaluate_dataset_b.py --data-dir outputs/dataset_b --predicti
 ```
 
 Generation uses seeds 0–9 and exports factual counts and paired latent
-potential outcomes. `simulation_b` produces core effects. The final manuscript
-CANDID effects additionally used the observed-only split-half stability
-calibration described in [provenance](experiments/figure_provenance.md).
+potential outcomes. `simulation_b` produces the CANDID effect matrices.
 Evaluation expects final CP10K-log effect files at
 `<predictions-dir>/<method>/adata<seed>_ite.h5ad`, with original cell and gene IDs.
 It reports RMSE, mean per-cell cosine, per-seed values, mean, sample SD and SEM,
