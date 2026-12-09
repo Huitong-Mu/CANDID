@@ -237,6 +237,10 @@ python experiments/CANDID_simulation.py \
   --out-dir outputs/simulation
 ```
 
+Dataset A writes `outputs/simulation/ITE_ARI_NMI_results.csv` after training,
+using the fixed Figure 4A/B protocol. Use `--skip-evaluation` for inputs without
+response-state labels.
+
 Use `--profile simulation_b` for the Dataset B core effects before
 split-half calibration. Use `--profile legacy` to run the earlier GitHub
 demonstration settings.
@@ -296,6 +300,33 @@ metadata columns.
 `experiments/evaluation.py` contains the project evaluation utilities used for
 CF and ITE benchmarking, including ASW/PCR-style CF metrics and ARI/NMI
 response-state recovery metrics.
+
+Score a saved effect file without retraining:
+
+```bash
+python experiments/evaluation.py \
+  --adata data/test/adata14.h5ad \
+  --ite outputs/simulation/ite_matrices/CANDID_adata14_ite.h5ad
+```
+
+To generate the plotting table with multiple methods, repeat
+`--model-ite MODEL FILE` in place of `--ite` and write the table with
+`--out outputs/ITE_ARI_NMI_results.csv`. Use the model names from the figure.
+The evaluator aligns raw ITE rows to the source treated-cell IDs, standardizes
+the features, applies PCA (up to 15 components), and standardizes the PCs
+again. It runs K-means with four clusters, 50 initializations and seed 42. The
+response-state labels enter only the ARI and minimum-normalized NMI scoring.
+
+The Dataset A evaluator follows the archived `evaluate_and_plot_legacy_ari_nmi.py`
+used for Figure 4A/B. That protocol keeps the same PCA rule for every method.
+The cell-type-stratified mean-difference input has five distinct effect
+vectors and only four substantive PCs. With the second standardization,
+round-off in the other PCs can change its K-means result. The archived
+plotting table reports ARI 0.001617 and NMI 0.003253 for that baseline.
+
+Saved ITE files must use an H5AD format readable by the evaluation environment.
+For example, an archive with a nullable-string cell index requires a newer
+AnnData reader or a copy written with a plain string index.
 
 The manuscript compares CANDID with CINEMA-OT, CellOT, contrastiveVI and CPA.
 The corresponding baseline scripts under `experiments/baselines/` may require

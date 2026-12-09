@@ -4,23 +4,16 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 import anndata as ad
 import numpy as np
 import pandas as pd
-import scanpy as sc
 from scipy import sparse
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 from sklearn.preprocessing import StandardScaler
-
-try:
-    import scib
-except ImportError:  # pragma: no cover - optional benchmark dependency.
-    scib = None
-
 
 def to_dense(matrix) -> np.ndarray:
     return matrix.toarray() if sparse.issparse(matrix) else np.asarray(matrix)
@@ -70,8 +63,12 @@ def evaluate_cf_representation(
     residual condition-associated variation (PCR score as reported by scIB).
     """
 
-    if scib is None:
-        raise ImportError("scib is required for CF ASW/PCR evaluation.")
+    import scanpy as sc
+
+    try:
+        import scib
+    except ImportError as exc:
+        raise ImportError("scib is required for CF ASW/PCR evaluation.") from exc
     eval_adata = clean_adata(adata, [condition_key, label_key])
     rep = build_eval_representation(cf_matrix, random_state=random_state)
     rep_adata = ad.AnnData(X=rep, obs=eval_adata.obs.copy())
@@ -106,31 +103,31 @@ def evaluate_cf_representation(
     return pd.Series(out)
 
 
-def best_kmeans_ari_nmi(
-    representation: np.ndarray,
-    labels: Iterable[str],
-    *,
-    k_range: Iterable[int] | None = None,
-    random_state: int = 42,
-) -> pd.Series:
-    """Cluster an ITE representation and return the best ARI/NMI pair."""
+def fixed_kmeans_ari_nmi(matrix: np.ndarray, labels: Iterable[str]) -> pd.Series:
+    """Score the Figure 4A/B clustering of raw ITE features."""
+    matrix = np.asarray(to_dense(matrix), dtype=np.float32)
+    if matrix.ndim != 2 or matrix.shape[0] < 4 or matrix.shape[1] == 0:
+        raise ValueError("Dataset A evaluation requires at least four cells and one ITE feature.")
+    if not np.isfinite(matrix).all():
+        raise ValueError("The ITE matrix contains NaN or infinite values.")
 
-    labels = pd.Series(list(labels), dtype="object").fillna("missing").astype(str).to_numpy()
-    if len(set(labels)) < 2:
-        return pd.Series({"ARI": np.nan, "NMI": np.nan, "best_k": np.nan})
-    rep = build_eval_representation(representation, max_pcs=15, random_state=random_state)
-    if k_range is None:
-        k_range = range(2, min(9, rep.shape[0]))
-    best = {"ARI": -np.inf, "NMI": np.nan, "best_k": np.nan}
-    for k in k_range:
-        if k < 2 or k >= rep.shape[0]:
-            continue
-        clusters = KMeans(n_clusters=int(k), n_init=30, random_state=random_state).fit_predict(rep)
-        ari = adjusted_rand_score(labels, clusters)
-        nmi = normalized_mutual_info_score(labels, clusters)
-        if ari > best["ARI"]:
-            best = {"ARI": float(ari), "NMI": float(nmi), "best_k": int(k)}
-    return pd.Series(best)
+    n_pcs = min(15, matrix.shape[0] - 1, matrix.shape[1] - 1)
+    representation = StandardScaler().fit_transform(matrix)
+    if n_pcs >= 2:
+        representation = PCA(n_components=n_pcs, random_state=42).fit_transform(representation)
+    representation = StandardScaler().fit_transform(representation)
+    clusters = KMeans(n_clusters=4, n_init=50, random_state=42).fit_predict(representation)
+
+    truth = pd.Index(list(labels))
+    if len(truth) != matrix.shape[0] or truth.hasnans:
+        raise ValueError("Each ITE row must have a known response-state label.")
+    truth = truth.astype(str)
+    return pd.Series({
+        "ARI": adjusted_rand_score(truth, clusters),
+        "NMI": normalized_mutual_info_score(truth, clusters, average_method="min"),
+        "fixed_k": 4,
+        "n_pcs": n_pcs if n_pcs >= 2 else 0,
+    })
 
 
 def align_ite_obs_names(
@@ -140,16 +137,34 @@ def align_ite_obs_names(
     condition_key: str,
     perturbed_label: str,
 ) -> pd.Index:
-    """Align ITE rows to the corresponding perturbed cells in the source data."""
-
-    ite_names = pd.Index(ite.obs_names.astype(str))
-    adata_names = pd.Index(adata.obs_names.astype(str))
-    if len(ite_names.difference(adata_names)) == 0:
-        return ite.obs_names
+    """Return treated-cell IDs in source order, as used for Figure 4A/B."""
+    if not ite.obs_names.is_unique:
+        raise ValueError("ITE observation names must be unique.")
     mask = adata.obs[condition_key].astype(str).eq(str(perturbed_label)).to_numpy()
-    if int(mask.sum()) == ite.n_obs:
-        return adata.obs_names[mask]
-    raise ValueError("Cannot align ITE rows to source AnnData observations.")
+    treated = adata.obs_names[mask]
+    if treated.empty:
+        raise ValueError(f"No cells with {condition_key}={perturbed_label!r} in source data.")
+    missing = treated.difference(ite.obs_names)
+    if len(missing):
+        raise ValueError(
+            f"ITE is missing {len(missing)} treated cells; examples: {missing[:5].tolist()}"
+        )
+    return treated
+
+
+def _evaluate_ite(
+    ite_path: str | Path,
+    adata: ad.AnnData,
+    *,
+    condition_key: str,
+    perturbed_label: str,
+    response_key: str,
+) -> pd.Series:
+    ite = ad.read_h5ad(ite_path)
+    obs_names = align_ite_obs_names(
+        ite, adata, condition_key=condition_key, perturbed_label=perturbed_label
+    )
+    return fixed_kmeans_ari_nmi(ite[obs_names].X, adata.obs.loc[obs_names, response_key])
 
 
 def evaluate_ite_file(
@@ -160,43 +175,82 @@ def evaluate_ite_file(
     perturbed_label: str,
     response_key: str,
 ) -> pd.Series:
-    """Evaluate one ITE AnnData file against response-state labels."""
-
-    adata = clean_adata(ad.read_h5ad(adata_path), [condition_key, response_key])
-    ite = ad.read_h5ad(ite_path)
-    obs_names = align_ite_obs_names(
-        ite,
-        adata,
-        condition_key=condition_key,
-        perturbed_label=perturbed_label,
+    """Evaluate one ITE AnnData file using the Figure 4A/B protocol."""
+    adata = ad.read_h5ad(adata_path)
+    adata.obs_names_make_unique()
+    return _evaluate_ite(
+        ite_path, adata, condition_key=condition_key,
+        perturbed_label=perturbed_label, response_key=response_key,
     )
-    rep = ite.obsm["X_ari"] if "X_ari" in ite.obsm else ite.X
-    labels = adata[obs_names].obs[response_key].astype(str).to_numpy()
-    return best_kmeans_ari_nmi(rep, labels)
+
+
+def evaluate_ite_table(
+    model_ites: Mapping[str, str | Path],
+    adata_path: str | Path,
+    *,
+    condition_key: str,
+    perturbed_label: str,
+    response_key: str,
+) -> pd.DataFrame:
+    """Build the Dataset A input table for the Figure 4 plotting code."""
+    adata = ad.read_h5ad(adata_path)
+    adata.obs_names_make_unique()
+    rows = []
+    for model, ite_path in model_ites.items():
+        scores = _evaluate_ite(
+            ite_path, adata, condition_key=condition_key,
+            perturbed_label=perturbed_label, response_key=response_key,
+        )
+        rows.append({
+            "Model": model,
+            "File": str(ite_path),
+            "ARI_Response_state": scores["ARI"],
+            "NMI_Response_state": scores["NMI"],
+            "NMI_normalization": "min",
+            "fixed_k": int(scores["fixed_k"]),
+            "n_pcs": int(scores["n_pcs"]),
+        })
+    frame = pd.DataFrame(rows)
+    for metric in ("ARI", "NMI"):
+        frame[f"{metric}_rank"] = frame[f"{metric}_Response_state"].rank(
+            ascending=False, method="min"
+        ).astype(int)
+    return frame
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Evaluate one CANDID ITE file.")
-    parser.add_argument("--ite", required=True)
-    parser.add_argument("--adata", required=True)
+    parser = argparse.ArgumentParser(description="Evaluate Dataset A ITE files for Figure 4A/B.")
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--ite", type=Path, help="Score one ITE file.")
+    inputs.add_argument(
+        "--model-ite", action="append", nargs=2, metavar=("MODEL", "FILE"),
+        help="Name and ITE file for a model. Repeat to build the Figure 4A/B table.",
+    )
+    parser.add_argument("--adata", type=Path, required=True)
     parser.add_argument("--condition-key", default="Groups")
     parser.add_argument("--perturbed-label", default="2")
     parser.add_argument("--response-key", default="Response_state")
-    parser.add_argument("--out", default=None)
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
 
-    result = evaluate_ite_file(
-        args.ite,
-        args.adata,
-        condition_key=args.condition_key,
-        perturbed_label=args.perturbed_label,
-        response_key=args.response_key,
-    )
-    if args.out:
-        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        result.to_frame("score").to_csv(args.out)
+    options = {
+        "condition_key": args.condition_key,
+        "perturbed_label": args.perturbed_label,
+        "response_key": args.response_key,
+    }
+    if args.ite is not None:
+        scores = evaluate_ite_file(args.ite, args.adata, **options)
+        result = scores.to_frame("score")
     else:
-        print(result.to_string())
+        model_ites = dict(args.model_ite)
+        if len(model_ites) != len(args.model_ite):
+            parser.error("Each --model-ite model name must be unique.")
+        result = evaluate_ite_table(model_ites, args.adata, **options)
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        result.to_csv(args.out, index=args.ite is not None)
+    else:
+        print(result.to_string(index=args.ite is not None))
 
 
 if __name__ == "__main__":
