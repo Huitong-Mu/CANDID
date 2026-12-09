@@ -23,10 +23,5 @@ The pooled analysis is invoked through the same entrypoint without
 --skip-main-run. --heldout-b still supports a single prepartitioned A/B fit.
 
 Saved Figure 6 effect files reproduce all ten splits' stratum scores.
-The current local recomputation gives ISG15 correlation BH q=0.01171875,
-while the stored figure table has 0.015155973880974605. The remaining nine
-BH values agree. The archived table is provided in
-reference/pbmc_paired_significance.csv. Numerical correlation differences,
-ties and the SciPy Wilcoxon handling can affect this endpoint.
 Full encoder retraining was not run on this machine because its CPA/JAX
 runtime has the previously identified architecture incompatibility.

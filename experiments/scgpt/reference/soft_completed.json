@@ -1,0 +1,12 @@
+{
+  "completed_epochs": 10,
+  "best_epoch": 9,
+  "best_val_pearson": 0.985936382622774,
+  "total_wall_seconds": 9170.276186315983,
+  "best_checkpoint_reload": true,
+  "train_peak_allocated_bytes": 16139141632,
+  "val_peak_allocated_bytes": 5948250624,
+  "amp_skips": 3,
+  "early_stopped": false,
+  "peak_cpu_rss_kib": 27383292
+}

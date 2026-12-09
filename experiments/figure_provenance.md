@@ -47,6 +47,7 @@ hold-outs describe distinct analysis designs.
 The profiles cover encoder training and OT. The Dataset B generator and
 evaluator are documented in [Data](../data/README.md#dataset-b-for-figure-4cd).
 The evaluator uses saved effects, including the CANDID stability-calibrated
-predictions for the archived figure. The remaining figure-specific pipelines
-use historical inputs and scripts for the repeated PBMC splits and scoring,
-Replogle recipe selection and GSEA, and the external scGPT training stack.
+predictions for the archived figure. The repeated PBMC split and scoring entrypoint is documented in
+PBMC_validation.md. The scGPT training and evaluation stages are documented
+in scgpt/README.md. Dataset A stability is documented in simulation_a/README.md.
+Replogle recipe selection and GSEA retain their historical source requirements.

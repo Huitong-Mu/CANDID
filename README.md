@@ -376,3 +376,8 @@ AD GSEA commands and frozen gene sets are documented in
 [AD GSEA](experiments/ad_gsea/README.md). Figure 6 and Supplementary Figure S11
 use the [strict A/B PBMC workflow](experiments/PBMC_validation.md), including
 mean differences, common A-control scales, paired Wilcoxon tests and BH correction.
+
+The [CANDID–scGPT workflow](experiments/scgpt/README.md) provides the three
+pairing strategies, fine-tuning, shared evaluation and Figure 8 statistics.
+The [Dataset A stability workflow](experiments/simulation_a/README.md) is
+integrated into CANDID_simulation.py with --stability and produces Figure 9.
