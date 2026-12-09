@@ -12,6 +12,7 @@ import anndata as ad
 import numpy as np
 import pandas as pd
 from scipy import sparse
+from scipy.stats import rankdata, wilcoxon
 
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "data/simulation/dataset_b_config.json"
@@ -122,6 +123,61 @@ def _discover_methods(predictions_dir: Path) -> list[str]:
     return [name for name in METHOD_ORDER if name in names] + sorted(names.difference(METHOD_ORDER))
 
 
+def paired_wilcoxon(detailed: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Reproduce the per-metric paired Wilcoxon and Holm procedure."""
+    methods = [method for method in detailed["method"].unique() if method != "CANDID"]
+    differences = []
+    tests = []
+    for metric in METRICS:
+        rows = []
+        for method in methods:
+            selection = detailed[detailed["method"].isin(["CANDID", method])]
+            wide = selection.pivot(index=["dataset", "seed"], columns="method", values=metric)
+            if "CANDID" not in wide or method not in wide or wide.isna().any().any():
+                raise ValueError(f"Incomplete paired values for {method} and {metric}.")
+            delta = wide[method] - wide["CANDID"] if metric == "RMSE" else wide["CANDID"] - wide[method]
+            values = delta.to_numpy(dtype=float)
+            if not np.isfinite(values).all():
+                raise ValueError("Paired metrics must be finite.")
+            exact = np.all(values != 0) and len(values) <= 50
+            test = wilcoxon(values, zero_method="wilcox", correction=False,
+                            alternative="two-sided", method="exact" if exact else "auto")
+            ranks = rankdata(np.abs(values[values != 0]), method="average")
+            nonzero = values[values != 0]
+            plus = float(ranks[nonzero > 0].sum())
+            minus = float(ranks[nonzero < 0].sum())
+            walsh = [(values[i] + values[j]) / 2 for i in range(len(values))
+                     for j in range(i, len(values))]
+            definition = f"{method} - CANDID" if metric == "RMSE" else f"CANDID - {method}"
+            rows.append({"metric": metric, "reference": "CANDID", "comparator": method,
+                         "n_pairs": len(values), "delta_definition": definition,
+                         "positive_favors": "CANDID", "mean_delta": float(np.mean(values)),
+                         "median_delta": float(np.median(values)),
+                         "hodges_lehmann_delta": float(np.median(walsh)),
+                         "min_delta": float(np.min(values)), "max_delta": float(np.max(values)),
+                         "W_two_sided": float(test.statistic), "W_plus": plus, "W_minus": minus,
+                         "rank_biserial_correlation": (plus - minus) / (plus + minus) if plus + minus else np.nan,
+                         "p_two_sided": float(test.pvalue),
+                         "wilcoxon_method": "two-sided exact" if exact else "two-sided auto",
+                         "all_pairs_favor_CANDID": bool(np.all(values > 0))})
+            for (dataset, seed), value in delta.items():
+                differences.append({"dataset": dataset, "seed": seed, "delta": value,
+                                    "metric": metric, "reference": "CANDID",
+                                    "comparator": method, "delta_definition": definition,
+                                    "positive_favors": "CANDID"})
+        if rows:
+            p = np.array([row["p_two_sided"] for row in rows])
+            order = np.argsort(p)
+            adjusted = np.empty_like(p)
+            adjusted[order] = np.minimum(1, np.maximum.accumulate(p[order] * (len(p) - np.arange(len(p)))))
+            for row, q in zip(rows, adjusted):
+                row["p_holm_within_metric"] = q
+                row["significant_FWER_0.05"] = q < 0.05
+                row["significance"] = "***" if q < 0.001 else "**" if q < 0.01 else "*" if q < 0.05 else "ns"
+            tests.extend(rows)
+    return pd.DataFrame(tests), pd.DataFrame(differences)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True, help="Dataset B truth H5AD directory.")
@@ -143,6 +199,10 @@ def main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     detailed.to_csv(args.output_dir / "counterfactual_truth_metrics_by_seed.csv", index=False)
     summary.to_csv(args.output_dir / "counterfactual_truth_metrics_summary.csv", index=False)
+    if "CANDID" in methods and len(methods) > 1:
+        tests, differences = paired_wilcoxon(detailed)
+        tests.to_csv(args.output_dir / "wilcoxon_signed_rank_RMSE_Cosine.csv", index=False)
+        differences.to_csv(args.output_dir / "paired_differences_RMSE_Cosine_by_seed.csv", index=False)
     print(summary.to_string(index=False))
 
 

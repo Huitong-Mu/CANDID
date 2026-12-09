@@ -360,3 +360,14 @@ The manuscript analyses:
   AnnData object with 13,576 cells and 5,000 HVGs.
 
 See `data/README.md` for expected local file organization.
+
+Simulation baseline entrypoints and their training settings are listed in
+[baselines](experiments/baselines/README.md). Dataset B evaluation also writes
+paired Wilcoxon signed-rank results and Holm corrections within each metric.
+[Reference statistics](experiments/reference/wilcoxon_dataset_b.csv) reproduce
+the eighteen comparisons in Supplementary Table S4.
+
+The five component variants and their Dataset A/B evaluation commands are
+documented in [ablations](experiments/ablation/README.md).
+The historical Table S5 and Dataset B summary are under
+[reference results](experiments/reference/).
