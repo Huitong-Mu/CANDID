@@ -10,7 +10,9 @@ from .model import (
     set_seed,
     weighted_quantile,
 )
-from .ot import matching_cost, soft_sampling_probabilities, solve_transport
+from .ot import (
+    matching_cost, relaxed_control_transport, soft_sampling_probabilities, solve_transport,
+)
 
 __all__ = [
     "__version__",
@@ -19,6 +21,7 @@ __all__ = [
     "learn_background_space",
     "make_ari_representation",
     "matching_cost",
+    "relaxed_control_transport",
     "soft_sampling_probabilities",
     "solve_transport",
     "set_seed",

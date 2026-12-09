@@ -105,6 +105,33 @@ def solve_transport(
     return result
 
 
+def relaxed_control_transport(perturbed, control, *, penalty):
+    """Keep treated-cell masses uniform and relax the control marginal (Figure 7)."""
+    from ot.unbalanced import sinkhorn_unbalanced
+
+    if not np.isfinite(penalty) or penalty <= 0:
+        raise ValueError("The control marginal penalty must be finite and positive.")
+    cost = pairwise_distances(
+        np.asarray(perturbed, dtype=np.float64), np.asarray(control, dtype=np.float64),
+        metric="sqeuclidean",
+    )
+    median = np.median(cost)
+    cost /= median if median > 0 else 1.0
+    cost -= cost.min(axis=1, keepdims=True)
+    source, target = _marginals(cost.shape, None, None)
+    plan, log = sinkhorn_unbalanced(
+        source, target, cost, reg=0.05, reg_m=(np.inf, penalty), reg_type="kl",
+        numItermax=2000, stopThr=1e-9, log=True,
+    )
+    if not np.isfinite(plan).all() or not np.allclose(
+        plan.sum(axis=1), source, rtol=1e-7, atol=1e-12
+    ):
+        raise RuntimeError("Relaxed OT did not preserve uniform treated-cell masses.")
+    if not log["err"] or log["err"][-1] > 1e-8:
+        raise RuntimeError("Relaxed OT did not converge.")
+    return plan
+
+
 def soft_sampling_probabilities(cost, *, tolerance=1e-6, max_iterations=10000):
     """Balance the Figure 8 kernel to uniform marginals and normalize its rows."""
     cost = np.asarray(cost)
@@ -140,6 +167,7 @@ def __getattr__(name):
 
 
 __all__ = [
-    "estimate_treatment_effects", "matching_cost", "soft_sampling_probabilities",
+    "estimate_treatment_effects", "matching_cost", "relaxed_control_transport",
+    "soft_sampling_probabilities",
     "solve_transport", "weighted_quantile",
 ]

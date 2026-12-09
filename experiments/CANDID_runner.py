@@ -17,13 +17,16 @@ os.environ.setdefault("NUMBA_THREADING_LAYER", "workqueue")
 
 import anndata as ad
 import numpy as np
+from scipy.optimize import minimize_scalar
+from scipy.stats import rankdata
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from candid import (
-    estimate_treatment_effects, learn_background_space, matching_cost, solve_transport,
+    estimate_treatment_effects, learn_background_space, matching_cost,
+    relaxed_control_transport, solve_transport,
 )
 from candid.model import _extract_latent_array, _load_backend, prepare_expression_matrix
 
@@ -75,7 +78,15 @@ TRAINING = {
         **_PBMC_COUNTS, "max_epochs": 20, "batch_size": 1024,
         "trainer_params": {**_BINARY_PLAN, "n_epochs_kl_warmup": 20},
     },
-    "replogle": dict(_SCGPT_ENCODER),
+    "replogle_initial": dict(_SCGPT_ENCODER),
+    "replogle": {
+        "max_epochs": 60, "batch_size": 512, "latent_dim": 20,
+        "trainer_params": {**_BINARY_PLAN, "n_epochs_kl_warmup": 30},
+    },
+    "replogle_compact": {
+        "max_epochs": 60, "batch_size": 512, "latent_dim": 12,
+        "trainer_params": {**_BINARY_PLAN, "n_epochs_kl_warmup": 30, "reg_adv": 40.0},
+    },
     "scgpt_encoder": dict(_SCGPT_ENCODER),
 }
 TRAINING["simulation_a_200"] = {**TRAINING["simulation_a"], "max_epochs": 200}
@@ -103,6 +114,8 @@ TRANSPORT = {
     "replogle": {"smoothness": 0.05, "eps": 0.1, "expression_transform": "raw"},
 }
 TRANSPORT["simulation_a_200"] = dict(TRANSPORT["simulation_a"])
+TRANSPORT["replogle_initial"] = dict(TRANSPORT["replogle"])
+TRANSPORT["replogle_compact"] = dict(TRANSPORT["replogle"])
 
 SCGPT_TRAINING = {
     "random_epochs": 15, "hard_epochs": 10, "soft_epochs": 10, "batch_size": 64,
@@ -111,7 +124,19 @@ SCGPT_TRAINING = {
     "optimizer": "Adam", "adam_betas": (0.9, 0.999), "adam_eps": 1e-8,
     "scheduler": "StepLR", "validation_metric": "pearson",
 }
-REPLOGLE_PRIOR_SCALE = 0.25
+# Figure 7 uses one final fit per perturbation, on that perturbation's A
+# cells and the shared A controls. None denotes the affinity coupling.
+# The third value is the percentile-score shrinkage prior multiplier.
+REPLOGLE_RECIPES = {
+    "RPL3": ("replogle_compact", None, None),
+    "RPS3": ("replogle", 0.5, 0.25),
+    "UBL5": ("replogle", 0.5, None),
+    "TIMM9": ("replogle", 0.5, None),
+    "CDK1": ("replogle", 2.0, None),
+    "FBL": ("replogle", 2.0, None),
+    "POLR2A": ("replogle", 2.0, None),
+    "SUPT5H": ("replogle", 0.5, None),
+}
 
 
 def _coerce_label(value: str):
@@ -181,6 +206,56 @@ def fit_and_match(
         TRAINING[profile]["max_epochs"] if max_epochs is None else max_epochs
     )
     return cf, transport, effect
+
+
+def score_replogle(adata, cf, target):
+    """Score a Figure 7 perturbation from its fitted A-only AnnData and CF."""
+    _, penalty, prior_scale = REPLOGLE_RECIPES[target]
+    if set(adata.obs["split"].astype(str)) != {"A"}:
+        raise ValueError("Replogle ranking uses only estimation cells (split A).")
+    labels = adata.obs["perturbation"].astype(str)
+    if set(labels) != {"control", target}:
+        raise ValueError("Supply the target and its A controls in fitted cell order.")
+    case = labels.eq(target).to_numpy()
+    if len(cf) != len(case):
+        raise ValueError("CF and expression must have the same cells in the same order.")
+
+    if penalty is None:
+        transport = solve_transport(
+            matching_cost(cf[case], cf[~case]), smoothness=0.05, epsilon=0.1,
+        )
+        # The historical ranking read the float32 coupling saved by the fit.
+        transport = transport.astype(np.float32).astype(np.float64)
+        weights = (transport / (transport.sum(axis=1, keepdims=True) + 1e-12)).mean(axis=0)
+    else:
+        transport = relaxed_control_transport(cf[case], cf[~case], penalty=penalty)
+        weights = (transport / transport.sum(axis=1, keepdims=True)).mean(axis=0)
+    weights /= weights.sum()
+    x = adata.X.toarray() if hasattr(adata.X, "toarray") else np.asarray(adata.X)
+    ranks = rankdata(x, axis=0) / len(x)
+    treated, control = ranks[case], ranks[~case]
+    scores = treated.mean(axis=0, dtype=np.float64) - weights @ control
+    if prior_scale is None:
+        return scores
+
+    effective_controls = 1 / np.sum(weights ** 2)
+    noise = (treated.var(axis=0, ddof=1) / len(treated)
+             + control.var(axis=0, ddof=1) / effective_controls)
+    floor = max(float(np.median(noise)) * 1e-6, 1e-12)
+    noise = np.maximum(noise, floor)
+
+    def negative_log_likelihood(log_prior_variance):
+        total = noise + np.exp(log_prior_variance)
+        return np.sum(np.log(total) + scores ** 2 / total) / 2
+
+    upper = max(float(np.max(scores ** 2)), float(noise.max()), floor * 10)
+    fit = minimize_scalar(
+        negative_log_likelihood, bounds=(np.log(floor), np.log(upper)), method="bounded",
+    )
+    if not fit.success:
+        raise RuntimeError(fit.message)
+    prior_variance = np.exp(fit.x) * prior_scale
+    return scores * prior_variance / (prior_variance + noise)
 
 
 def match_pbmc_heldout(estimation, validation, *, output_path, seed=42,
