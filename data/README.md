@@ -111,3 +111,50 @@ CANDID rows use its final stability-calibrated effects. See the
 training and calibration workflow. Some methods submit effects for different
 source cells. For example, the original forward CellFlow predictions are
 indexed by control cells. The evaluator uses the supplied cell IDs.
+
+## Access and local organization
+
+| Analysis | Source | Required local input |
+| --- | --- | --- |
+| Dataset A | Included `data/test/adata14.h5ad`; original simulation engine and settings in `data/simulation/` | The stability experiment additionally needs the original adata0, adata5, adata8 and adata12 files |
+| Dataset B | Generated locally with `generate_dataset_b.py` | Ten `adata<seed>.h5ad` files, seeds 0–9, with paired truth layers |
+| AD | [GEO GSE138852](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE138852) | The manuscript-processed `alzheimer_cinemaot_exact.h5ad`, with `condition`, `cell_type` and `donor_pool` |
+| IFN-β PBMC | [GEO GSE96583](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE96583) | `kang_normalized_hvg.h5ad`, with log-normalized X, raw `counts`, `condition`, `donor` and `cell_type` |
+| Replogle | [Frozen PerturbSeqPredBenchmark](https://github.com/turbine-ai/PerturbSeqPredBenchmark/tree/f8e00aa0b4f7d9e724bb6c12958b717f480cd935) and [processed K562 essential data](https://dataverse.harvard.edu/api/access/datafile/7458695) | The gene-recovery analysis uses annotated A/B subsets; scGPT uses the GEARS-processed input and fixed split files |
+| scGPT weights | [Official pretrained model zoo](https://github.com/bowang-lab/scGPT#pretrained-scgpt-model-zoo) | Whole-human `args.json`, `vocab.json` and `best_model.pt` |
+
+GEO provides the source studies. Those downloads are not the exact
+manuscript-processed H5AD files. Preserve the final preprocessing, annotations,
+cell IDs, gene order and expression layers when reusing archived analyses.
+The supplied source files do not provide a public download for every
+processed AD/PBMC object or all original Dataset A realizations; these must be
+provided separately. The example dataset and Dataset B generator are available
+within this repository. Do not substitute Dataset B for Dataset A.
+
+Suggested layout:
+
+```text
+data/
+  test/adata14.h5ad
+  alzheimer_cinemaot_exact.h5ad
+  kang_normalized_hvg.h5ad
+outputs/
+  dataset_b/adata0.h5ad ... adata9.h5ad
+  dataset_b_predictions/<method>/adata<seed>_ite.h5ad
+  simulation_a/
+  ad/
+  pbmc_validation/
+/path/to/scgpt_run/
+  refs/PerturbSeqPredBenchmark/
+  data/processed/replogle_k562_essential/
+  models/scGPT_human/
+```
+
+The scGPT workflow verifies its reference notebook SHA-256. The final
+Whole-human weight has SHA-256
+`6cb5d451ab5c4b33eb673adbe4fddc61d2389df1b89b7651a9fe2e557572b922`.
+See [scGPT inputs and stages](../experiments/scgpt/README.md) for the complete
+workspace layout, upstream revision and split requirements.
+Historical AD gene sets are included under
+`experiments/ad_gsea/gene_sets/`; their size filters, permutation seed and
+ranking protocol are documented in that experiment.

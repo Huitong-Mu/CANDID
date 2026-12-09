@@ -1,0 +1,8 @@
+name: candid-cellflow
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - cellflow-tools==0.0.6
