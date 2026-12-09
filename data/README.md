@@ -67,3 +67,47 @@ Simulation-related files are kept in `data/simulation/`:
   matrices for the simulated perturbation datasets.
 - `simulation_settings.csv`: manuscript-level settings and local label names
   used by the simulation experiments.
+
+## Dataset B for Figure 4C/D
+
+Generate the ten datasets with the fixed design in
+[`dataset_b_config.json`](simulation/dataset_b_config.json).
+
+```bash
+python data/simulation/generate_dataset_b.py --output-dir outputs/dataset_b
+```
+
+The generator reuses the shared scsim engine and writes `adata0.h5ad` through
+`adata9.h5ad` plus a manifest. Each dataset contains 5,000 cells, 1,000
+background genes and 500 response genes. Observed counts are in `X`.
+`X0_true` and `X1_true` are paired expected-count layers. `ITE_true` is their
+raw-scale difference. The paired layers and response annotations are
+available as evaluation truth. The CANDID Dataset B training profile uses the
+observed counts and observed condition and cell-state metadata.
+
+Score saved method outputs using H5AD files in
+`<predictions-dir>/<method>/adata<seed>_ite.h5ad`. Each file stores effects in
+`X` on the CP10K-log1p scale with the original cell and gene IDs.
+
+```bash
+python experiments/evaluate_dataset_b.py \
+  --data-dir outputs/dataset_b \
+  --predictions-dir outputs/dataset_b_predictions \
+  --output-dir outputs/dataset_b_metrics
+```
+
+The evaluator aligns the paired means to each method's cell and gene IDs,
+normalizes each potential outcome separately to 10,000 counts per cell, then
+subtracts the log1p-transformed control from the treated potential outcome.
+It reports element-wise RMSE and the mean per-cell cosine over rows with
+nonzero norms. It writes scores by seed and summarizes the mean, sample SD and
+SEM across seeds. Use `--methods` or `--seeds` to run a subset.
+
+The [per-seed scores](simulation/dataset_b_reference/counterfactual_truth_metrics_by_seed.csv)
+and [summary](simulation/dataset_b_reference/counterfactual_truth_metrics_summary.csv)
+were recomputed from the final prediction files used for Figure 4C/D. The
+CANDID rows use its final stability-calibrated effects. See the
+[figure provenance](../experiments/figure_provenance.md) for the upstream
+training and calibration workflow. Some methods submit effects for different
+source cells. For example, the original forward CellFlow predictions are
+indexed by control cells. The evaluator uses the supplied cell IDs.

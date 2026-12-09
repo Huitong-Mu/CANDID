@@ -241,9 +241,11 @@ Dataset A writes `outputs/simulation/ITE_ARI_NMI_results.csv` after training,
 using the fixed Figure 4A/B protocol. Use `--skip-evaluation` for inputs without
 response-state labels.
 
-Use `--profile simulation_b` for the Dataset B core effects before
-split-half calibration. Use `--profile legacy` to run the earlier GitHub
-demonstration settings.
+See [Dataset B for Figure 4C/D](data/README.md#dataset-b-for-figure-4cd) to
+generate the ten paired simulations and score saved predictions. Use
+`--profile simulation_b` for the Dataset B core effects before split-half
+calibration. Use `--profile legacy` to run the earlier GitHub demonstration
+settings.
 
 Alzheimer disease (use the processed expression matrix):
 

@@ -1,0 +1,39 @@
+{
+  "seeds": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  "n_cells": 5000,
+  "common_scsim": {
+    "libloc": 7.64,
+    "libscale": 0.78,
+    "mean_rate": 7.68,
+    "mean_shape": 0.34,
+    "expoutprob": 0.00286,
+    "expoutloc": 6.15,
+    "expoutscale": 0.49,
+    "diffexpprob": 0.5,
+    "diffexpdownprob": 0.5,
+    "diffexploc": 1,
+    "diffexpscale": 1,
+    "bcv_dof": 22.087,
+    "ndoublets": 0,
+    "progcellfrac": 1.0,
+    "minprogusage": 0.2,
+    "maxprogusage": 0.8
+  },
+  "background": {
+    "ngenes": 1000,
+    "ngroups": 5,
+    "bcv_dispersion": 0.448,
+    "proggoups": [1, 2],
+    "nproggenes": 500,
+    "progdeloc": 1,
+    "progdescale": 1,
+    "progdownprob": 0.0
+  },
+  "response": {
+    "ngenes": 500,
+    "ngroups": 4,
+    "bcv_dispersion": 0.148,
+    "nproggenes": 0
+  },
+  "evaluation_target_sum": 10000
+}
