@@ -96,6 +96,27 @@ def test_simulation_test_dataset_metadata() -> None:
 
 
 
+def test_replogle_recovery_cohort_and_readouts() -> None:
+    from experiments.CANDID_runner import REPLOGLE_RECIPES, TRAINING, score_replogle
+
+    assert set(REPLOGLE_RECIPES) == {
+        "RPL3", "RPS3", "UBL5", "SF3B1", "TIMM9", "TIMM8A",
+        "BUB1", "CDK1", "FBL", "GAR1", "POLR2A", "SUPT5H",
+    }
+    data = ad.AnnData(np.array([[1.0], [1.0], [5.0], [5.0]], dtype=np.float32))
+    data.obs["split"] = "A"
+    cf = np.array([[0.0], [1.0], [0.0], [1.0]])
+    for target, (profile, _, _) in REPLOGLE_RECIPES.items():
+        assert profile in TRAINING
+        data.obs["perturbation"] = ["control", "control", target, target]
+        score = score_replogle(data, cf, target)
+        if target == "RPS3":
+            assert 0 < score[0] < 0.5  # Shrinkage of the percentile difference.
+        else:
+            expected = 4.0 if target in {"BUB1", "TIMM8A"} else 0.5
+            np.testing.assert_allclose(score, [expected])
+
+
 def test_soft_sampling_has_balanced_marginals() -> None:
     from candid import soft_sampling_probabilities
     cost = np.array([[0.0, 0.08, 0.15], [0.1, 0.04, 0.0]])

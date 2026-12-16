@@ -149,7 +149,9 @@ are in [PBMC validation](experiments/PBMC_validation.md).
 ### Replogle perturbation recovery
 
 `experiments/CANDID_runner.py` exposes `fit_background` and `score_replogle`
-for the eight final targets. Use A-only input with `split='A'`, a
+for all 12 recovery targets. Top-50 DEG overlap includes all 12. GO-BP
+recovery is defined for 11 because SF3B1 has no significant reference pathway
+in split B. Use A-only input with `split='A'`, a
 `perturbation` annotation containing `control` and one target, and expression
 in the original fitted cell order. `REPLOGLE_RECIPES` chooses the encoder
 profile and matching/readout for each target. Full recovery evaluation and

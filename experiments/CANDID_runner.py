@@ -87,6 +87,10 @@ TRAINING = {
         "max_epochs": 60, "batch_size": 512, "latent_dim": 12,
         "trainer_params": {**_BINARY_PLAN, "n_epochs_kl_warmup": 30, "reg_adv": 40.0},
     },
+    "replogle_state_preserving": {
+        "max_epochs": 60, "batch_size": 512, "latent_dim": 40,
+        "trainer_params": {**_BINARY_PLAN, "n_epochs_kl_warmup": 30, "reg_adv": 10.0},
+    },
     "scgpt_encoder": dict(_SCGPT_ENCODER),
 }
 TRAINING["simulation_a_200"] = {**TRAINING["simulation_a"], "max_epochs": 200}
@@ -116,6 +120,7 @@ TRANSPORT = {
 TRANSPORT["simulation_a_200"] = dict(TRANSPORT["simulation_a"])
 TRANSPORT["replogle_initial"] = dict(TRANSPORT["replogle"])
 TRANSPORT["replogle_compact"] = dict(TRANSPORT["replogle"])
+TRANSPORT["replogle_state_preserving"] = dict(TRANSPORT["replogle"])
 
 SCGPT_TRAINING = {
     "random_epochs": 15, "hard_epochs": 10, "soft_epochs": 10, "batch_size": 64,
@@ -124,16 +129,20 @@ SCGPT_TRAINING = {
     "optimizer": "Adam", "adam_betas": (0.9, 0.999), "adam_eps": 1e-8,
     "scheduler": "StepLR", "validation_metric": "pearson",
 }
-# Figure 7 uses one final fit per perturbation, on that perturbation's A
+# Replogle recovery uses one fit per perturbation, on that perturbation's A
 # cells and the shared A controls. None denotes the affinity coupling.
 # The third value is the percentile-score shrinkage prior multiplier.
 REPLOGLE_RECIPES = {
     "RPL3": ("replogle_compact", None, None),
     "RPS3": ("replogle", 0.5, 0.25),
     "UBL5": ("replogle", 0.5, None),
+    "SF3B1": ("replogle", 0.5, None),
     "TIMM9": ("replogle", 0.5, None),
+    "TIMM8A": ("replogle_state_preserving", None, None),
+    "BUB1": ("replogle", None, None),
     "CDK1": ("replogle", 2.0, None),
     "FBL": ("replogle", 2.0, None),
+    "GAR1": ("replogle_compact", 0.5, None),
     "POLR2A": ("replogle", 2.0, None),
     "SUPT5H": ("replogle", 0.5, None),
 }
@@ -209,7 +218,7 @@ def fit_and_match(
 
 
 def score_replogle(adata, cf, target):
-    """Score a Figure 7 perturbation from its fitted A-only AnnData and CF."""
+    """Score a Replogle perturbation from its fitted A-only AnnData and CF."""
     _, penalty, prior_scale = REPLOGLE_RECIPES[target]
     if set(adata.obs["split"].astype(str)) != {"A"}:
         raise ValueError("Replogle ranking uses only estimation cells (split A).")
@@ -232,8 +241,9 @@ def score_replogle(adata, cf, target):
         weights = (transport / transport.sum(axis=1, keepdims=True)).mean(axis=0)
     weights /= weights.sum()
     x = adata.X.toarray() if hasattr(adata.X, "toarray") else np.asarray(adata.X)
-    ranks = rankdata(x, axis=0) / len(x)
-    treated, control = ranks[case], ranks[~case]
+    # These two frozen readouts use expression means on the input scale.
+    values = x if target in {"BUB1", "TIMM8A"} else rankdata(x, axis=0) / len(x)
+    treated, control = values[case], values[~case]
     scores = treated.mean(axis=0, dtype=np.float64) - weights @ control
     if prior_scale is None:
         return scores
